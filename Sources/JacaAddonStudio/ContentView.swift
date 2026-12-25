@@ -1,0 +1,249 @@
+import JacaCore
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationSplitView {
+            Sidebar().navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+        } detail: {
+            if let id = model.selection, model[id] != nil {
+                AddonDetail(id: id).id(id)
+            } else if case .creation(let id) = model.selected, let creation = model.unlinked.first(where: { $0.id == id }) {
+                CreationDetail(creation: creation).id(id)
+            } else if !model.unlinked.isEmpty {
+                ContentUnavailableView {
+                    Label("ソースのフォルダを紐づけてください", systemImage: "link")
+                } description: {
+                    Text("Bethesda.net に登録済みのアドオンが \(model.unlinked.count) 本あります。\nソースがまとめて入っている親のフォルダを選ぶと、名前が一致するものを自動で紐づけます。")
+                } actions: {
+                    Button("まとめて紐づける…") { model.chooseParentFolder() }.buttonStyle(.gold).disabled(model.matching)
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("アドオンがありません", systemImage: "folder.badge.plus")
+                } description: {
+                    Text("アドオンのソースのフォルダを追加してください。\nウインドウにドラッグしても追加できます。")
+                } actions: {
+                    Button("アドオンを追加…") { model.chooseFolders() }.buttonStyle(.gold)
+                }
+            }
+        }
+        .navigationSubtitle(model.isTest ? "テスト版: 模擬サーバーに接続中" : "")
+        .dropDestination(for: URL.self) { urls, _ in
+            let folders = urls.filter { $0.hasDirectoryPath }
+            model.add(folders)
+            return !folders.isEmpty
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if let id = model.selection, model.runs[id]?.running != true { Task { await model.scan(id) } }
+        }
+        .sheet(isPresented: $model.showLogin) { LoginSheet() }
+        .alert(item: $model.alert) { Alert(title: Text($0.title), message: Text($0.message)) }
+    }
+}
+
+struct TestBanner: View {
+    var body: some View {
+        Text("テスト版: 模擬サーバーに接続中です。本物のパスワードを入力しないでください")
+            .font(.callout.bold()).foregroundStyle(.black).padding(6).frame(maxWidth: .infinity).background(.orange)
+    }
+}
+
+struct Sidebar: View {
+    @Environment(AppModel.self) private var model
+    @State private var removing: AddonRecord?
+
+    var body: some View {
+        @Bindable var model = model
+        List(selection: $model.selected) {
+            Section("アドオン") {
+                if model.addons.isEmpty { Text("フォルダを追加してください").font(.callout).foregroundStyle(.secondary) }
+                ForEach(model.addons) { addon in
+                    row(addon).tag(SidebarItem.addon(addon.id)).contextMenu {
+                        Button("Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting([addon.folderURL]) }
+                        Button("一覧から外す…") { removing = addon }.disabled(model.runs[addon.id]?.running == true)
+                    }
+                }
+            }
+            if model.account != nil, !model.creationsLoaded || model.creations.isEmpty || !model.unlinked.isEmpty { registered }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { accountBar }
+        .toolbar {
+            ToolbarItem { Button { model.chooseFolders() } label: { Label("アドオンを追加", systemImage: "plus") }.help("アドオンを追加") }
+        }
+        .confirmationDialog("「\(removing.map(model.title(of:)) ?? "")」を一覧から外しますか？",
+                            isPresented: .init(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button("一覧から外す") { if let r = removing { model.remove(r.id) } }
+        } message: { Text("ソースのフォルダ、Bethesda.net、GitHub の内容は変わりません。") }
+    }
+
+    private var registered: some View {
+        Section {
+            if model.loading && !model.creationsLoaded {
+                HStack { ProgressView().controlSize(.small); Text("読み込んでいます…").foregroundStyle(.secondary) }.font(.callout)
+            } else if !model.creationsLoaded {
+                Button("もう一度読み込む") { Task { await model.loadCreations() } }
+            } else if model.creations.isEmpty {
+                Text("登録済みのアドオンはありません").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(model.unlinked) { creation in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(creation.title).lineLimit(1)
+                    Text(creation.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(.vertical, 2).tag(SidebarItem.creation(creation.id))
+            }
+        } header: {
+            HStack {
+                Text("登録済み（フォルダ未設定）")
+                Spacer()
+                if model.matching { ProgressView().controlSize(.mini) }
+                else if !model.unlinked.isEmpty {
+                    Button("まとめて紐づける…") { model.chooseParentFolder() }.buttonStyle(.borderless).font(.caption)
+                        .help("親のフォルダから、名前が一致するソースを探します")
+                }
+            }
+        }
+    }
+
+    private func row(_ addon: AddonRecord) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.title(of: addon)).lineLimit(1)
+                Text(addon.version.isEmpty ? addon.folderURL.lastPathComponent : "\(addon.version) ・ \(addon.folderURL.lastPathComponent)")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if let run = model.runs[addon.id] {
+                if run.running { ProgressView().controlSize(.small) }
+                else if run.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).help("失敗しました") }
+                else { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("完了しました") }
+            } else if let changes = model.scans[addon.id]?.git?.changes.count, changes > 0 {
+                Text("\(changes)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 1).background(.quaternary, in: .capsule)
+                    .help("コミットされていない変更: \(changes) 件")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var accountBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack {
+                if let account = model.account {
+                    Image(systemName: "person.crop.circle.badge.checkmark").foregroundStyle(.tint)
+                    Text(account).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Menu {
+                        Button("アドオン一覧を更新") { Task { await model.loadCreations() } }
+                        Button("サインアウト") { Task { await model.logout() } }.disabled(model.isBusy)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                } else {
+                    Button { model.showLogin = true } label: {
+                        Label("Bethesda.net にサインイン", systemImage: "person.crop.circle").frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .padding(10)
+        }
+        .background(.bar)
+    }
+}
+
+struct LoginSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var username = UserDefaults.standard.string(forKey: "username") ?? ""
+    @State private var password = ""
+    @State private var remember = false
+    @State private var error: String?
+    @State private var working = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Bethesda.net にサインイン").font(.title2.bold())
+            if model.isTest { TestBanner() }
+            else { Text("公式の ESO Add-On Uploader と同じアカウントを使います。").foregroundStyle(.secondary) }
+            Form {
+                TextField("ユーザー名またはメール", text: $username).textContentType(.username)
+                SecureField("パスワード", text: $password).textContentType(.password)
+                Toggle("パスワードをキーチェーンに保存し、期限切れのときに自動でサインインする", isOn: $remember)
+            }
+            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                Spacer()
+                if working { ProgressView().controlSize(.small) }
+                Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("サインイン") {
+                    working = true
+                    Task { error = await model.login(username.trimmingCharacters(in: .whitespaces), password, remember: remember); working = false }
+                }
+                .keyboardShortcut(.defaultAction).buttonStyle(.gold)
+                .disabled(working || username.isEmpty || password.isEmpty)
+            }
+        }
+        .padding(22).frame(width: 460)
+    }
+}
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("gitName") private var name = ""
+    @AppStorage("gitEmail") private var email = ""
+
+    var body: some View {
+        Form {
+            Section("コミットに使う名前（リポジトリに設定がないとき）") {
+                TextField("名前", text: $name)
+                TextField("メールアドレス", text: $email)
+            }
+            Section("GitHub") {
+                LabeledContent("GitHub CLI のアカウント", value: model.githubAccount ?? "サインインしていません（gh auth login）")
+            }
+        }
+        .formStyle(.grouped).frame(width: 520, height: 260)
+    }
+}
+
+extension Creation {
+    var stateLabel: String {
+        switch state {
+        case .published: return "公開中"
+        case .changed: return "公開中（未公開の変更あり: \(ContentStatus(status).label)）"
+        case .draft: return "下書き（\(ContentStatus(status).label)）"
+        }
+    }
+    var summary: String { category.isEmpty ? stateLabel : "\(category) ・ \(stateLabel)" }
+}
+
+/// An add-on that is on Bethesda.net but has no source folder here yet.
+struct CreationDetail: View {
+    @Environment(AppModel.self) private var model
+    let creation: Creation
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("カテゴリー", value: creation.category.isEmpty ? "-" : creation.category)
+                LabeledContent("状態", value: creation.stateLabel)
+                if let latest = model.releases[creation.id]?.first(where: \.published) {
+                    LabeledContent("公開中の最新バージョン", value: latest.version)
+                }
+                LabeledContent("ページ") { Link("Bethesda.net で開く", destination: creation.webURL) }
+            } header: { Text(creation.title).font(.title2.bold()) }
+            Section {
+                LabeledContent("ソースのフォルダ") {
+                    Button("フォルダを選ぶ…") { model.chooseFolder(for: creation) }.buttonStyle(.gold)
+                }
+            } footer: { Text("フォルダを選ぶと、新しいバージョンをアップロードできるようになります。").foregroundStyle(.secondary) }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(creation.title)
+        .task { if model.releases[creation.id] == nil { await model.loadReleases(creation.id) } }
+    }
+}

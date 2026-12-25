@@ -1,0 +1,6 @@
+.DS_Store
+.build/
+.swiftpm/
+dist/
+Resources/bnet-client.key
+ESOAddOnUploader.exe
