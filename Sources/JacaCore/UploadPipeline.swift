@@ -67,10 +67,11 @@ public enum StepState: Sendable, Equatable {
 }
 
 public enum UploadError: LocalizedError, Equatable {
-    case versionExists(String), draftExists(String), rejected(String), blocked(String)
+    case versionExists(String), versionOlder(String, latest: String), draftExists(String), rejected(String), blocked(String)
     public var errorDescription: String? {
         switch self {
         case .versionExists(let v): return "バージョン \(v) はすでに公開されています。バージョン番号を変えてください"
+        case .versionOlder(let v, let latest): return "バージョン \(v) は公開済みの \(latest) より古い番号です。\(latest) より大きい番号にしてください"
         case .draftExists(let v): return "バージョン \(v) の未公開リリースがすでにあります"
         case .rejected(let m): return "\(m)。内容は Bethesda.net に下書きとして残っています"
         case .blocked(let m): return m
@@ -165,8 +166,13 @@ public struct UploadPipeline: Sendable {
             }
         }
         let noteID = try await step(.release) {
-            if let same = try await client.releases(of: contentID).first(where: { $0.version == job.version }) {
-                if same.published { throw UploadError.versionExists(job.version) }
+            let releases = try await client.releases(of: contentID)
+            let same = releases.first { $0.version == job.version }
+            if same?.published == true { throw UploadError.versionExists(job.version) }
+            if let latest = releases.latestPublished, VersionOrder.isOlder(job.version, than: latest.version) {
+                throw UploadError.versionOlder(job.version, latest: latest.version)
+            }
+            if let same {
                 guard bethesda.replaceDraft else { throw UploadError.draftExists(job.version) }
                 try await client.deleteRelease(contentID: contentID, noteID: same.id)
             }

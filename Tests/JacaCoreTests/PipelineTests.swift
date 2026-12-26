@@ -109,6 +109,21 @@ final class Events: @unchecked Sendable {
         #expect(try await client.creations().first { $0.id == id }?.state == .published)
     }
 
+    @Test func olderVersionIsRefusedBeforeAnythingIsSent() async throws {
+        let id = try #require(try await client.creations().first { $0.title == "PinkB's Tetris" }).id       // 1.16.0 is public
+        await #expect(throws: UploadError.versionOlder("1.9.0", latest: "1.16.0")) {
+            try await pipeline.run(try job(.init(target: .existing(id), publish: true), version: "1.9.0"), emit: events.add)
+        }
+        #expect(try await client.releases(of: id).count == 2)
+        #expect(try await server.calls("/upload") == 0)
+    }
+
+    @Test(arguments: [("1.9", "1.10", true), ("1.10", "1.9", false), ("1.2", "1.2.0", false), ("v1.1", "1.2 beta", true),
+                      ("0.9.9", "1", true), ("2.0", "1.99.99", false), ("beta", "1.0", false), ("1.0", "final", false)])
+    func versionsAreComparedByNumber(version: String, other: String, older: Bool) {
+        #expect(VersionOrder.isOlder(version, than: other) == older)
+    }
+
     @Test(arguments: ["STATUS_BINARY_PASSED", "STATUS_SUCCESS"])
     func publicAddonCanBeWithdrawnAndPublishedAgain(status: String) async throws {
         try await server.set(["unpublished_status": status])

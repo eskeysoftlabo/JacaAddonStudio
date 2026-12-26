@@ -35,7 +35,7 @@ BIN=$(swift build -c "$CONFIG" --show-bin-path)
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/JacaAddonStudio" "$APP/Contents/MacOS/"
-cp Resources/AppIcon.icns "$KEY" "$APP/Contents/Resources/"
+cp Resources/AppIcon.icns Resources/Castle.png "$KEY" "$APP/Contents/Resources/"
 cp Resources/Info.plist "$APP/Contents/"
 if [[ $CONFIG == debug ]]; then          # its own name and settings, so it is never taken for the real app
     plutil -replace CFBundleIdentifier -string net.eskeysoft.JacaAddonStudio.test "$APP/Contents/Info.plist"

@@ -19,16 +19,20 @@ struct AddonDetail: View {
     }
 
     var body: some View {
-        Form {
-            Section { sourceSection } header: { banner }
-            Section("Bethesda.net") { bethesdaSection }
-            if addon.useBethesda && addon.target == .new {
-                Section("新規登録") { newSection }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                banner
+                EsoSection("ソース") { sourceSection }
+                EsoSection("Bethesda.net") { bethesdaSection }
+                if addon.useBethesda && addon.target == .new {
+                    EsoSection("新規登録") { newSection }
+                }
+                EsoSection(addon.target == .new ? "最初のリリース" : "リリース") { releaseSection }
+                EsoSection("GitHub") { githubSection }
             }
-            Section(addon.target == .new ? "最初のリリース" : "リリース") { releaseSection }
-            Section("GitHub") { githubSection }
+            .padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 24)
         }
-        .formStyle(.grouped)
+        .belowTitle()
         .disabled(locked)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .navigationTitle(model.title(of: addon))
@@ -47,66 +51,47 @@ struct AddonDetail: View {
     // MARK: Header
 
     private var banner: some View {
-        HStack(spacing: 16) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 60, height: 60)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.title(of: addon)).font(.title2.bold()).foregroundStyle(Color.jacaPaleGold).lineLimit(2)
-                HStack(spacing: 8) {
-                    if let creation = model.creation(for: addon) {
-                        Text(creation.category)
-                        Text("・")
-                        Text(creation.stateLabel)
-                    } else if addon.target == .new { Text("まだ登録されていません") } else { Text(addon.folderURL.lastPathComponent) }
-                }
-                .font(.callout).foregroundStyle(.white.opacity(0.8))
-            }
-            Spacer()
-            if let c = model.creation(for: addon) {
-                if c.canPublish {
-                    Button("公開する…") { publishing = c }.buttonStyle(.gold).disabled(model.switching.contains(c.id))
-                }
-                Link(destination: c.webURL) { Image(systemName: "arrow.up.right.square") }
-                    .foregroundStyle(Color.jacaPaleGold).help("Bethesda.net で開く")
+        let creation = model.creation(for: addon)
+        return Banner(title: model.title(of: addon),
+                      subtitle: creation?.summary ?? (addon.target == .new ? "まだ登録されていません" : addon.folderURL.lastPathComponent)) {
+            if let c = creation {
+                if c.canPublish { Button("公開する…") { publishing = c }.buttonStyle(.gold).disabled(model.switching.contains(c.id)) }
+                Link(destination: c.webURL) { Image(systemName: "arrow.up.right.square").font(.title3).shadow(color: .black, radius: 3) }
+                    .foregroundStyle(Color.esoGold).help("Bethesda.net で開く").accessibilityLabel("Bethesda.net で開く")
             }
         }
-        .padding(16)
-        .background(LinearGradient(colors: [.jacaNavy, Color(.sRGB, red: 0.13, green: 0.18, blue: 0.33)], startPoint: .leading, endPoint: .trailing),
-                    in: .rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.jacaPaleGold.opacity(0.45)) }
-        .textCase(nil)
-        .padding(.bottom, 8)
     }
 
     // MARK: Sections
 
     @ViewBuilder private var sourceSection: some View {
-        LabeledContent("ソース") {
+        LabeledContent("フォルダ") {
             HStack {
                 Text((addon.folderPath as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.head).textSelection(.enabled)
-                Button { NSWorkspace.shared.activateFileViewerSelecting([addon.folderURL]) } label: { Image(systemName: "folder") }
+                Button { NSWorkspace.shared.activateFileViewerSelecting([addon.folderURL]) } label: { Image(systemName: "folder").foregroundStyle(Color.esoGold) }
                     .buttonStyle(.borderless).help("Finder で表示")
             }
         }
         if let candidates = scan?.candidates, candidates.count > 1 {
-            Picker("アドオンのフォルダ", selection: Binding(
+            EsoPicker(label: "アドオンのフォルダ", current: addon.folderURL.lastPathComponent, selection: Binding(
                 get: { addon.folderURL.standardizedFileURL.path }, set: { path in model.useFolder(URL(fileURLWithPath: path, isDirectory: true), for: id) })) {
                 ForEach(candidates, id: \.path) { Text($0.lastPathComponent).tag($0.standardizedFileURL.path) }
             }
         }
-        if let error = scan?.error { Label(error, systemImage: "xmark.octagon.fill").foregroundStyle(.red) }
+        if let error = scan?.error { Label(error, systemImage: "xmark.octagon.fill").foregroundStyle(Color.esoRed) }
         if let folder = scan?.folder, let excluded = scan?.excluded {
             let files = folder.included(excluding: excluded)
             DisclosureGroup(isExpanded: $showFiles) {
                 ForEach(folder.topLevelEntries, id: \.name) { entry in
                     Toggle(isOn: Binding(get: { !excluded.contains(entry.name) }, set: { model.setExcluded(entry.name, !$0, for: id) })) {
                         HStack {
-                            Image(systemName: entry.isFolder ? "folder" : "doc").foregroundStyle(.secondary).frame(width: 18)
+                            Image(systemName: entry.isFolder ? "folder" : "doc").foregroundStyle(Color.esoMuted).frame(width: 18)
                             Text(entry.name)
                             Spacer()
-                            Text(entry.isFolder ? "\(entry.count) ファイル・\(size(entry.size))" : size(entry.size)).foregroundStyle(.secondary)
+                            Text(entry.isFolder ? "\(entry.count) ファイル・\(size(entry.size))" : size(entry.size)).foregroundStyle(Color.esoMuted)
                         }
                     }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.esoCheckbox)
                 }
             } label: {
                 LabeledContent("アップロードするファイル") {
@@ -116,15 +101,23 @@ struct AddonDetail: View {
             }
             ForEach(scan?.issues ?? []) { issue in
                 Label(issue.message, systemImage: issue.blocking ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(issue.blocking ? .red : .orange).font(.callout)
+                    .foregroundStyle(issue.blocking ? Color.esoRed : .esoAmber).font(.callout)
             }
+        }
+    }
+
+    private var targetName: String {
+        switch addon.target {
+        case .undecided: return "選んでください"
+        case .new: return "新しいアドオンとして登録"
+        case .existing: return model.creation(for: addon)?.title ?? addon.contentTitle ?? addon.contentID ?? "-"
         }
     }
 
     @ViewBuilder private var bethesdaSection: some View {
         Toggle("Bethesda.net にアップロードする", isOn: binding(\.useBethesda))
         if addon.useBethesda {
-            Picker("登録先", selection: Binding<String>(
+            EsoPicker(label: "登録先", current: targetName, selection: Binding<String>(
                 get: { addon.target == .new ? "new" : addon.contentID ?? "" },
                 set: { value in
                     if value == "new" { model.setNew(id) }
@@ -139,20 +132,20 @@ struct AddonDetail: View {
             if model.account == nil {
                 Button("サインインして登録済みのアドオンを読み込む…") { model.showLogin = true }
             } else if model.loading { ProgressView().controlSize(.small) }
-            if let known = addon.contentID.flatMap({ model.releases[$0] }), let latest = known.first(where: \.published) {
+            if let known = addon.contentID.flatMap({ model.releases[$0] }), let latest = known.latestPublished {
                 LabeledContent(model.creation(for: addon)?.isPublic == false ? "以前公開したバージョン" : "公開中の最新バージョン", value: latest.version)
             }
             if let c = model.creation(for: addon) { VisibilityRow(creation: c) }
             Toggle(isOn: binding(\.publish)) {
                 Text("検査に合格したら自動で公開する")
-                Text("オフにすると下書きのまま残り、あとから「公開する」ボタンで公開できます。")
+                Text("オフにすると下書きのまま残り、あとから「公開する」ボタンで公開できます。").font(.callout).foregroundStyle(Color.esoMuted)
             }
         }
     }
 
     @ViewBuilder private var newSection: some View {
-        TextField("名前", text: binding(\.newTitle), prompt: Text("ゲーム内の一覧に表示される名前"))
-        Picker("カテゴリー", selection: binding(\.newCategory)) {
+        LabeledContent("名前") { EsoTextField(label: "名前", text: binding(\.newTitle), prompt: "ゲーム内の一覧に表示される名前", width: 420) }
+        EsoPicker(label: "カテゴリー", current: addon.newCategory.isEmpty ? "選んでください" : addon.newCategory, selection: binding(\.newCategory)) {
             Text("選んでください").tag("")
             ForEach(model.categories, id: \.self) { Text($0).tag($0) }
         }
@@ -161,10 +154,10 @@ struct AddonDetail: View {
     }
 
     @ViewBuilder private var releaseSection: some View {
-        TextField("バージョン", text: binding(\.version), prompt: Text("1.0.0"))
+        LabeledContent("バージョン") { EsoTextField(label: "バージョン", text: binding(\.version), prompt: "1.0.0", width: 180) }
         if let v = scan?.folder?.manifest.version, !v.isEmpty, v != addon.version.trimmingCharacters(in: .whitespaces) {
             HStack {
-                Label("マニフェストのバージョンは \(v) です", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+                Label("マニフェストのバージョンは \(v) です", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.esoAmber).font(.callout)
                 Spacer()
                 Button("\(v) にする") { model.update(id) { $0.version = v } }
             }
@@ -185,7 +178,7 @@ struct AddonDetail: View {
                     LabeledContent("GitHub リポジトリがまだありません") { Button("作成…") { showCreateRepository = true } }
                 }
                 if git.changes.isEmpty {
-                    Text(git.unpushed > 0 ? "新しい変更はありません（未プッシュのコミット \(git.unpushed) 件を送ります）" : "新しい変更はありません").foregroundStyle(.secondary)
+                    Text(git.unpushed > 0 ? "新しい変更はありません（未プッシュのコミット \(git.unpushed) 件を送ります）" : "新しい変更はありません").foregroundStyle(Color.esoMuted)
                 } else {
                     DisclosureGroup(isExpanded: $showChanges) {
                         ForEach(git.changes) { change in
@@ -193,16 +186,16 @@ struct AddonDetail: View {
                                 HStack {
                                     Text(kind(change.kind).0).font(.caption.bold()).foregroundStyle(kind(change.kind).1).frame(width: 34, alignment: .leading)
                                     Text(change.path).lineLimit(1).truncationMode(.middle)
-                                    if change.looksSecret { Label("秘密情報の可能性", systemImage: "key.fill").foregroundStyle(.orange).font(.caption) }
+                                    if change.looksSecret { Label("秘密情報の可能性", systemImage: "key.fill").foregroundStyle(Color.esoAmber).font(.caption) }
                                 }
                             }
-                            .toggleStyle(.checkbox)
+                            .toggleStyle(.esoCheckbox)
                         }
                     } label: {
                         LabeledContent("コミットする変更", value: "\(model.checkedChanges(id).count) / \(git.changes.count) ファイル")
                     }
                     LabeledContent("コミットメッセージ") {
-                        Text(model.commitMessage(addon)).lineLimit(3).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                        Text(model.commitMessage(addon)).lineLimit(3).foregroundStyle(Color.esoMuted).multilineTextAlignment(.trailing)
                     }
                 }
             } else if scan != nil {
@@ -213,10 +206,10 @@ struct AddonDetail: View {
 
     private func kind(_ k: GitChange.Kind) -> (String, Color) {
         switch k {
-        case .added: return ("追加", .green)
-        case .modified: return ("変更", .blue)
-        case .deleted: return ("削除", .red)
-        case .conflicted: return ("競合", .orange)
+        case .added: return ("追加", .esoGreen)
+        case .modified: return ("変更", .esoBlue)
+        case .deleted: return ("削除", .esoRed)
+        case .conflicted: return ("競合", .esoAmber)
         }
     }
 
@@ -228,15 +221,16 @@ struct AddonDetail: View {
             HStack {
                 Text(title)
                 Spacer()
-                Text("\(count.formatted()) / \(limit.formatted())").font(.caption.monospacedDigit()).foregroundStyle(count > limit ? .red : .secondary)
+                Text("\(count.formatted()) / \(limit.formatted())").font(.caption.monospacedDigit()).foregroundStyle(count > limit ? Color.esoRed : .esoMuted)
             }
             TextEditor(text: text)
                 .font(.body).scrollContentBackground(.hidden).padding(6).frame(minHeight: height)
                 .accessibilityLabel(title)
-                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+                .foregroundStyle(Color.esoBright)
+                .background { CutRectangle(cut: 5).fill(Color.esoInset) }
+                .overlay { CutRectangle(cut: 5).strokeBorder(Color.esoBronze.opacity(0.7)).allowsHitTesting(false) }
                 .overlay(alignment: .topLeading) {
-                    if text.wrappedValue.isEmpty { Text(prompt).foregroundStyle(.tertiary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) }
+                    if text.wrappedValue.isEmpty { Text(prompt).foregroundStyle(Color.esoFaint).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) }
                 }
         }
     }
@@ -250,13 +244,13 @@ struct AddonDetail: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Divider()
+            Divide()
             if let run { RunView(run: run, close: { model.dismissRun(id) }).padding([.horizontal, .top], 16) }
             HStack(alignment: .center, spacing: 12) {
                 let problems = locked ? [] : model.problems(id)
                 if let first = problems.first {
                     Label(first + (problems.count > 1 ? "（ほか \(problems.count - 1) 件）" : ""), systemImage: "info.circle")
-                        .foregroundStyle(.secondary).font(.callout).lineLimit(2).help(problems.joined(separator: "\n"))
+                        .foregroundStyle(Color.esoText).font(.callout).lineLimit(2).help(problems.joined(separator: "\n"))
                 }
                 Spacer()
                 if locked {
@@ -274,7 +268,7 @@ struct AddonDetail: View {
             }
             .padding(16)
         }
-        .background(.bar)
+        .background { BarBackground() }
     }
 }
 
@@ -286,14 +280,14 @@ struct RunView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(run.running ? "\(run.version) を送信しています" : run.error == nil ? "\(run.version) の送信が完了しました" : "完了できませんでした").font(.headline)
+                Text(run.running ? "\(run.version) を送信しています" : run.error == nil ? "\(run.version) の送信が完了しました" : "完了できませんでした").font(.eso(16)).foregroundStyle(run.error == nil ? Color.esoGold : .esoRed)
                 Spacer()
                 if !run.running { Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("閉じる") }
             }
             // Bounded and scrolling: a tall panel would otherwise push the window's content past its edges.
             ScrollView {
                 VStack(alignment: .leading, spacing: 7) {
-                    if let error = run.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                    if let error = run.error { Text(error).foregroundStyle(Color.esoRed).textSelection(.enabled) }
                     ForEach(run.steps) { row($0, run.states[$0] ?? .waiting) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,18 +302,18 @@ struct RunView: View {
         HStack(spacing: 8) {
             Group {
                 switch state {
-                case .waiting: Image(systemName: "circle").foregroundStyle(.tertiary)
+                case .waiting: Diamond().strokeBorder(Color.esoFaint).frame(width: 9, height: 13)
                 case .running: ProgressView().controlSize(.mini)
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                case .warning: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.esoGreen)
+                case .warning: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.esoAmber)
+                case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Color.esoRed)
                 }
             }.frame(width: 18)
-            Text(step.title).foregroundStyle(state == .waiting ? .secondary : .primary)
+            Text(step.title).foregroundStyle(state == .waiting ? Color.esoMuted : .esoText)
             Spacer()
             switch state {
             case .running(let value?): ProgressView(value: min(value, 1)).frame(width: 160)
-            case .done(let text), .warning(let text): Text(text).foregroundStyle(.secondary).lineLimit(1)
+            case .done(let text), .warning(let text): Text(text).foregroundStyle(Color.esoMuted).lineLimit(1)
             default: EmptyView()
             }
         }
@@ -336,16 +330,15 @@ struct CreateRepositorySheet: View {
     @State private var working = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("GitHub リポジトリを作成").font(.title2.bold())
-            Form {
+        EsoSheet(title: "GitHub リポジトリを作成", width: 500) {
+            EsoSection {
                 LabeledContent("アカウント", value: model.githubAccount ?? "GitHub CLI にサインインしていません")
-                TextField("リポジトリ名", text: $name)
-                Picker("公開範囲", selection: $isPrivate) { Text("非公開").tag(true); Text("公開").tag(false) }.pickerStyle(.segmented)
+                LabeledContent("リポジトリ名") { EsoTextField(label: "リポジトリ名", text: $name, width: 260) }
+                EsoPicker(label: "公開範囲", current: isPrivate ? "非公開" : "公開", selection: $isPrivate) { Text("非公開").tag(true); Text("公開").tag(false) }
                 LabeledContent("フォルダ", value: ((model[id]?.projectPath ?? "") as NSString).abbreviatingWithTildeInPath)
             }
             Text("フォルダを Git リポジトリにし、.gitignore がなければ追加します。ファイルが送られるのは、次にアップロードボタンを押したときです。")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(Color.esoMuted).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 if working { ProgressView().controlSize(.small) }
@@ -358,7 +351,6 @@ struct CreateRepositorySheet: View {
                 .disabled(working || model.githubAccount == nil || name.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) == nil)
             }
         }
-        .padding(22).frame(width: 480)
         .onAppear { name = model[id]?.projectURL.lastPathComponent ?? "" }
     }
 }

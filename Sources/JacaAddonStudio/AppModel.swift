@@ -476,9 +476,13 @@ final class AppModel {
                 if addon.newOverview.utf16.count > 500 { list.append("Overview は500文字までです") }
                 if addon.newDescription.utf16.count > 10_000 { list.append("アドオンの Description は10,000文字までです") }
             case .existing:
-                if let known = addon.contentID.flatMap({ releases[$0] }),
-                   known.contains(where: { $0.published && $0.version == addon.version.trimmingCharacters(in: .whitespaces) }) {
-                    list.append("バージョン \(addon.version) はすでに公開されています")
+                let version = addon.version.trimmingCharacters(in: .whitespaces)
+                if let known = addon.contentID.flatMap({ releases[$0] }) {
+                    if known.contains(where: { $0.published && $0.version == version }) {
+                        list.append("バージョン \(version) はすでに公開されています")
+                    } else if let latest = known.latestPublished, VersionOrder.isOlder(version, than: latest.version) {
+                        list.append("バージョン \(version) は公開済みの \(latest.version) より古い番号です")
+                    }
                 }
             }
         }
