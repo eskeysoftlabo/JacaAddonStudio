@@ -10,7 +10,8 @@ CONFIG=release; APP="dist/JACA Addon Studio.app"
 if [[ "${1:-}" == "--debug" ]]; then CONFIG=debug; APP=".build/debug-app/JACA Addon Studio TEST.app"; fi
 KEY=Resources/bnet-client.key
 if [[ ! -s "$KEY" ]]; then
-    [[ -f ESOAddOnUploader.exe ]] || { echo "error: put ESOAddOnUploader.exe next to Package.swift" >&2; exit 1; }
+    # The script that makes the key is kept out of the repository, like the key itself.
+    [[ -f scripts/extract_client_key.py && -f ESOAddOnUploader.exe ]] || { echo "error: $KEY is missing; put the API client key there" >&2; exit 1; }
     /usr/bin/python3 -I scripts/extract_client_key.py ESOAddOnUploader.exe "$KEY"
 fi
 

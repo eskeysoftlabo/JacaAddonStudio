@@ -4,3 +4,4 @@
 dist/
 Resources/bnet-client.key
 ESOAddOnUploader.exe
+scripts/extract_client_key.py

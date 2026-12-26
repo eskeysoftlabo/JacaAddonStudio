@@ -9,9 +9,8 @@ ZOS 公式の Windows 版 ESO Add-On Uploader と同じ API を同じ順序で�
 scripts/build_app.sh
 ```
 
-`dist/JACA Addon Studio.app` ができます。必要なのは Xcode と、このフォルダに置いた `ESOAddOnUploader.exe` です。
-API のクライアントキーは exe から読み取って `Resources/bnet-client.key` に保存します（exe は実行しません）。
-キー、exe、`dist/` は `.gitignore` に入れてあり、リポジトリには含まれません。
+`dist/JACA Addon Studio.app` ができます。必要なのは Xcode と、API のクライアントキーを書いた `Resources/bnet-client.key` です。
+キーと `dist/` は `.gitignore` に入れてあり、リポジトリには含まれません。
 
 ## 登録済みのアドオンを紐づける
 
