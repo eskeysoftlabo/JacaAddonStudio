@@ -109,6 +109,28 @@ final class Events: @unchecked Sendable {
         #expect(try await client.creations().first { $0.id == id }?.state == .published)
     }
 
+    @Test(arguments: ["STATUS_BINARY_PASSED", "STATUS_SUCCESS"])
+    func publicAddonCanBeWithdrawnAndPublishedAgain(status: String) async throws {
+        try await server.set(["unpublished_status": status])
+        func reticle() async throws -> Creation { try #require(try await client.creations().first { $0.title == "PinkB's Reticle" }) }
+        let before = try await reticle()
+        #expect(before.isPublic && before.canUnpublish && !before.canPublish)
+        try await client.unpublish(before.id)
+        let withdrawn = try await reticle()                         // still listed, whatever the status
+        #expect(withdrawn.state == .draft && withdrawn.canPublish && !withdrawn.canUnpublish)
+        #expect(try await client.releases(of: before.id).map(\.version) == ["1.0.0"])
+        await #expect(throws: BnetError.self) { try await client.unpublish(before.id) }
+        try await client.publish(before.id)
+        #expect(try await reticle().state == .published)
+    }
+
+    @Test func releaseWaitingToBePublishedBlocksWithdrawing() async throws {
+        let id = try #require(try await client.creations().first { $0.title == "PinkB's Reticle" }).id
+        try await pipeline.run(try job(.init(target: .existing(id), publish: false)), emit: events.add)
+        let mine = try #require(try await client.creations().first { $0.id == id })
+        #expect(mine.state == .changed && mine.canPublish && !mine.canUnpublish)
+    }
+
     @Test func publishedVersionIsRefusedAndDraftNeedsConsent() async throws {
         let id = try #require(try await client.creations().first { $0.title == "PinkB's Reticle" }).id
         await #expect(throws: UploadError.versionExists("1.0.0")) {

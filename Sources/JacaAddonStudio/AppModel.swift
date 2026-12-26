@@ -76,6 +76,8 @@ final class AppModel {
     private(set) var categories: [String] = []
     private(set) var releases: [String: [ReleaseNote]] = [:]
     private(set) var githubAccount: String?
+    /// Add-ons that are being published or withdrawn right now.
+    private(set) var switching: Set<String> = []
     var alert: AppAlert?
     var showLogin = false
     /// The add-on whose unpublished release of the same version may be replaced.
@@ -425,12 +427,30 @@ final class AppModel {
     func creation(for addon: AddonRecord) -> Creation? { creations.first { $0.id == addon.contentID } }
 
     func publish(_ creation: Creation) async {
+        guard switching.insert(creation.id).inserted else { return }
+        defer { switching.remove(creation.id) }
         do {
             try await client.publish(creation.id)
             // Registered as a draft, now public: later updates publish themselves again.
             for addon in addons where addon.contentID == creation.id { update(addon.id) { $0.publish = true } }
             await loadCreations()
         } catch { report(error, title: "公開できませんでした") }
+    }
+
+    func unpublish(_ creation: Creation) async {
+        guard switching.insert(creation.id).inserted else { return }
+        defer { switching.remove(creation.id) }
+        do {
+            try await client.unpublish(creation.id)
+        } catch { return report(error, title: "非公開に戻せませんでした") }
+        // The next upload must not make it public again by itself.
+        for addon in addons where addon.contentID == creation.id { update(addon.id) { $0.publish = false } }
+        while loading { try? await Task.sleep(for: .milliseconds(100)) }        // that list may predate the change
+        await loadCreations()
+        if alert == nil, creations.first(where: { $0.id == creation.id })?.isPublic != false {
+            alert = .init(title: "反映を確認できていません",
+                          message: "Bethesda.net は取り消しを受け付けましたが、一覧ではまだ非公開になっていません。少し待ってから「アドオン一覧を更新」で確かめてください。")
+        }
     }
 
     // MARK: Upload

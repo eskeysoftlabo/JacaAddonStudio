@@ -215,10 +215,45 @@ extension Creation {
         switch state {
         case .published: return "公開中"
         case .changed: return "公開中（未公開の変更あり: \(ContentStatus(status).label)）"
-        case .draft: return "下書き（\(ContentStatus(status).label)）"
+        case .draft: return ContentStatus(status) == .published ? "非公開" : "下書き（\(ContentStatus(status).label)）"
         }
     }
     var summary: String { category.isEmpty ? stateLabel : "\(category) ・ \(stateLabel)" }
+}
+
+/// Shows whether an add-on is public, and takes it out of public view.
+struct VisibilityRow: View {
+    @Environment(AppModel.self) private var model
+    let creation: Creation
+    var offersPublish = false
+    @State private var asking = false
+    @State private var publish = false
+
+    private func ask(publish: Bool) { self.publish = publish; asking = true }
+
+    var body: some View {
+        LabeledContent("状態") {
+            HStack(spacing: 10) {
+                Text(creation.stateLabel)
+                if model.switching.contains(creation.id) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    if offersPublish && creation.canPublish { Button("公開する…") { ask(publish: true) } }
+                    if creation.isPublic {
+                        Button("非公開に戻す…") { ask(publish: false) }.disabled(!creation.canUnpublish)
+                            .help(creation.canUnpublish ? "Bethesda.net での公開を取り消します" : "公開待ちのリリースがある間は取り消せません（公式ツールと同じ条件です）")
+                    }
+                }
+            }
+        }
+        .confirmationDialog(publish ? "「\(creation.title)」を公開しますか？" : "「\(creation.title)」を非公開に戻しますか？", isPresented: $asking) {
+            if publish { Button("公開する") { Task { await model.publish(creation) } } }
+            else { Button("非公開に戻す", role: .destructive) { Task { await model.unpublish(creation) } } }
+        } message: {
+            Text(publish ? "すぐに Bethesda.net で誰でも見られるようになります。"
+                 : "ほかの人は見ることもダウンロードすることもできなくなります。Bethesda.net からは削除されません。もう一度使えるようにするには、公開し直す必要があります。\n次のアップロードで自動的に公開されないよう、自動公開もオフにします。")
+        }
+    }
 }
 
 /// An add-on that is on Bethesda.net but has no source folder here yet.
@@ -230,9 +265,9 @@ struct CreationDetail: View {
         Form {
             Section {
                 LabeledContent("カテゴリー", value: creation.category.isEmpty ? "-" : creation.category)
-                LabeledContent("状態", value: creation.stateLabel)
+                VisibilityRow(creation: creation, offersPublish: true)
                 if let latest = model.releases[creation.id]?.first(where: \.published) {
-                    LabeledContent("公開中の最新バージョン", value: latest.version)
+                    LabeledContent(creation.isPublic ? "公開中の最新バージョン" : "以前公開したバージョン", value: latest.version)
                 }
                 LabeledContent("ページ") { Link("Bethesda.net で開く", destination: creation.webURL) }
             } header: { Text(creation.title).font(.title2.bold()) }

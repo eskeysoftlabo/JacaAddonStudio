@@ -62,8 +62,8 @@ struct AddonDetail: View {
             }
             Spacer()
             if let c = model.creation(for: addon) {
-                if c.state != .published, ContentStatus(c.status) == .readyToPublish {
-                    Button("公開する…") { publishing = c }.buttonStyle(.gold)
+                if c.canPublish {
+                    Button("公開する…") { publishing = c }.buttonStyle(.gold).disabled(model.switching.contains(c.id))
                 }
                 Link(destination: c.webURL) { Image(systemName: "arrow.up.right.square") }
                     .foregroundStyle(Color.jacaPaleGold).help("Bethesda.net で開く")
@@ -140,8 +140,9 @@ struct AddonDetail: View {
                 Button("サインインして登録済みのアドオンを読み込む…") { model.showLogin = true }
             } else if model.loading { ProgressView().controlSize(.small) }
             if let known = addon.contentID.flatMap({ model.releases[$0] }), let latest = known.first(where: \.published) {
-                LabeledContent("公開中の最新バージョン", value: latest.version)
+                LabeledContent(model.creation(for: addon)?.isPublic == false ? "以前公開したバージョン" : "公開中の最新バージョン", value: latest.version)
             }
+            if let c = model.creation(for: addon) { VisibilityRow(creation: c) }
             Toggle(isOn: binding(\.publish)) {
                 Text("検査に合格したら自動で公開する")
                 Text("オフにすると下書きのまま残り、あとから「公開する」ボタンで公開できます。")

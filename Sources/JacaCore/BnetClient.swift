@@ -45,6 +45,18 @@ public struct Creation: Sendable, Equatable, Identifiable, Codable {
         modified = json["utime"].double ?? json["ctime"].double ?? 0
     }
 
+    public var isPublic: Bool { state != .draft }
+    /// Passed the checks, or was public before and has been withdrawn.
+    public var canPublish: Bool {
+        switch ContentStatus(status) {
+        case .readyToPublish: return state != .published
+        case .published: return state == .draft
+        default: return false
+        }
+    }
+    /// Like the official uploader: not while a new release is waiting to be published.
+    public var canUnpublish: Bool { isPublic && !canPublish }
+
     public var webURL: URL { URL(string: "https://mods.bethesda.net/en/elderscrollsonline/details/\(id)")! }
 }
 
@@ -282,9 +294,12 @@ public actor BnetClient {
     /// The account's add-ons, split into published / published with changes / draft.
     public func creations() async throws -> [Creation] {
         let published = try await list(draft: false)
-        // STATUS_SUCCESS on a draft means its changes were discarded: not a draft any more.
-        let drafts = try await list(draft: true).filter { $0["status"].string != "STATUS_SUCCESS" }
         let publishedIDs = Set(published.compactMap { $0["content_id"].string })
+        // STATUS_SUCCESS on a public add-on's draft means its changes were discarded: not a draft any more.
+        // Without a public entry it is a withdrawn add-on, which must stay in the list.
+        let drafts = try await list(draft: true).filter {
+            $0["status"].string != "STATUS_SUCCESS" || !publishedIDs.contains($0["content_id"].string ?? "")
+        }
         let draftIDs = Set(drafts.compactMap { $0["content_id"].string })
         return published.filter { !draftIDs.contains($0["content_id"].string ?? "") }.compactMap { Creation($0, state: .published) }
             + drafts.compactMap { Creation($0, state: publishedIDs.contains($0["content_id"].string ?? "") ? .changed : .draft) }
@@ -306,6 +321,11 @@ public actor BnetClient {
 
     public func publish(_ contentID: String) async throws {
         _ = try await call("PUT", "/content/\(contentID)/publish")
+    }
+
+    /// Takes the add-on out of public view. Nothing is deleted; it can be published again.
+    public func unpublish(_ contentID: String) async throws {
+        _ = try await call("DELETE", "/content/\(contentID)/publish")
     }
 
     // MARK: Releases

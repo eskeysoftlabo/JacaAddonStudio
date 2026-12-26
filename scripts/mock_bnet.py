@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 PLATFORMS = ["WINDOWS", "PLAYSTATION5", "XBOXSERIESX"]
 contents, uploads, log = {}, {}, []
-settings = {"fail_check": False, "ttl": 7200, "fail_put": 0}
+settings = {"fail_check": False, "ttl": 7200, "fail_put": 0, "unpublished_status": "STATUS_BINARY_PASSED"}
 
 
 def add_content(title, category, overview="", description="", published=()):
@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, self.view(contents[cid]))
         if parts == ["content", "me"]:
             draft = q["draft"] == "true"
-            items = [self.view(c) for c in contents.values() if (c["status"] != "STATUS_SUCCESS" if draft else c["live"])]
+            items = [self.view(c) for c in contents.values() if (c["status"] != "STATUS_SUCCESS" or not c["live"] if draft else c["live"])]
             start = (int(q["page"]) - 1) * int(q["size"])
             return self.reply(200, {"data": items[start:start + int(q["size"])], "total": len(items), "page": int(q["page"])})
         if parts[0] == "content":
@@ -94,9 +94,14 @@ class Handler(BaseHTTPRequestHandler):
                 c["status"], c["polls"] = body["status"], 0
                 return self.reply(200, {})
             if rest == ["publish"] and m == "PUT":
-                if c["status"] != "STATUS_BINARY_PASSED": return self.reply(400, None, 3, "cannot publish")
+                if c["status"] != "STATUS_BINARY_PASSED" and (c["live"] or c["status"] != "STATUS_SUCCESS"):
+                    return self.reply(400, None, 3, "cannot publish")
                 c["status"], c["live"] = "STATUS_SUCCESS", True
                 for n in c["notes"]: n["published"] = True
+                return self.reply(200, self.view(c))
+            if rest == ["publish"] and m == "DELETE":   # which status the real server leaves is not documented
+                if not c["live"]: return self.reply(400, None, 3, "not published")
+                c["status"], c["live"] = settings["unpublished_status"], False
                 return self.reply(200, self.view(c))
             if rest == ["upload"]:
                 return self.reply(200, {"data": [{"upload_id": u["id"]} for u in uploads.values() if u["content_id"] == parts[1] and u["state"] == "ACTIVE"]})
