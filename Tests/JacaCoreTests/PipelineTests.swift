@@ -109,6 +109,44 @@ final class Events: @unchecked Sendable {
         #expect(try await client.creations().first { $0.id == id }?.state == .published)
     }
 
+    func creation(_ id: String) async throws -> Creation { try #require(try await client.creations().first { $0.id == id }) }
+
+    @Test(arguments: [0, 2])
+    func publicTitleIsChangedAndPublished(delay: Int) async throws {
+        try await server.set(["publish_delay": delay])
+        let old = try #require(try await client.creations().first { $0.title == "PinkB's Reticle" })
+        let change = TitleChange(client: client, pollInterval: .milliseconds(10))
+        #expect(try await change.run(old, title: "PinkB's Reticle & More", publish: true) == .published)
+        let new = try await creation(old.id)
+        #expect(new.title == "PinkB's Reticle & More" && new.state == .published && new.category == old.category)
+        #expect(try await client.releases(of: old.id).map(\.version) == ["1.0.0"])
+    }
+
+    @Test func titleCanWaitForTheNextPublishing() async throws {
+        let old = try #require(try await client.creations().first { $0.title == "PinkB's Reticle" })
+        let change = TitleChange(client: client, pollInterval: .milliseconds(10))
+        #expect(try await change.run(old, title: "New", publish: false) == .saved)
+        let waiting = try await creation(old.id)
+        #expect(waiting.title == "New" && waiting.state == .changed && waiting.canPublish)
+        #expect(try await server.calls("/publish") == 0)
+        try await client.publish(old.id)
+        #expect(try await creation(old.id).title == "New")
+    }
+
+    @Test func refusedTitleChangesNothingAndSlowPublishingIsReported() async throws {
+        let old = try #require(try await client.creations().first { $0.title == "PinkB's Reticle" })
+        let change = TitleChange(client: client, pollInterval: .milliseconds(5), tries: 2)
+        await #expect(throws: BnetError.self) { try await change.run(old, title: "badword", publish: true) }
+        #expect(try await creation(old.id) == old)
+        try await server.set(["publish_delay": 50])
+        #expect(try await change.run(old, title: "New", publish: true) == .waiting("検査中"))
+        try await client.unpublish(old.id)                          // a withdrawn add-on is renamed but stays hidden
+        let hidden = try await creation(old.id)
+        #expect(try await change.run(hidden, title: "Hidden", publish: false) == .saved)
+        let renamed = try await creation(old.id)
+        #expect(renamed.title == "Hidden" && !renamed.isPublic)
+    }
+
     @Test func olderVersionIsRefusedBeforeAnythingIsSent() async throws {
         let id = try #require(try await client.creations().first { $0.title == "PinkB's Tetris" }).id       // 1.16.0 is public
         await #expect(throws: UploadError.versionOlder("1.9.0", latest: "1.16.0")) {

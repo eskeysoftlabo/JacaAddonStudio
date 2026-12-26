@@ -314,6 +314,11 @@ public actor BnetClient {
         return id
     }
 
+    /// Changes only the title. On a public add-on this makes an unpublished change; see TitleChange.
+    public func rename(_ contentID: String, to title: String) async throws {
+        _ = try await call("PUT", "/content/\(contentID)", body: ["title": title, "hardware_platforms": Self.platforms])
+    }
+
     public func status(of contentID: String) async throws -> ContentStatus {
         let response = try await call("GET", "/content/\(contentID)/minimal", query: [("draft", "true")])
         return ContentStatus(response["status"].string ?? "")

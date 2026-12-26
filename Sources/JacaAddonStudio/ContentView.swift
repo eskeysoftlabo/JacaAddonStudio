@@ -235,6 +235,92 @@ extension Creation {
     var summary: String { category.isEmpty ? stateLabel : "\(category) ・ \(stateLabel)" }
 }
 
+/// The title on Bethesda.net, with a way to change it.
+struct TitleRow: View {
+    @Environment(AppModel.self) private var model
+    let creation: Creation
+    @State private var editing = false
+
+    var body: some View {
+        LabeledContent("公開名称") {
+            HStack(spacing: 10) {
+                Text(creation.title).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Button("変更…") { editing = true }.disabled(model.switching.contains(creation.id))
+            }
+        }
+        .sheet(isPresented: $editing, onDismiss: model.showRenameNotice) { RenameSheet(creation: creation) }
+    }
+}
+
+struct RenameSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    /// As it was when the sheet opened: the list may change while the new title is on its way.
+    @State private var creation: Creation
+    @State private var title: String
+    @State private var publish: Bool
+    @State private var working = false
+    @State private var error: String?
+
+    init(creation: Creation) {
+        _creation = State(initialValue: creation)
+        _title = State(initialValue: creation.title)
+        _publish = State(initialValue: creation.state == .published)
+    }
+
+    private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var tooLong: Bool { trimmed.utf16.count > TitleChange.limit }
+
+    var body: some View {
+        EsoSheet(title: "公開名称を変更", width: 540) {
+            EsoSection {
+                LabeledContent("今の名称") { Text(creation.title).multilineTextAlignment(.trailing).textSelection(.enabled) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("新しい名称")
+                        Spacer()
+                        Text("\(trimmed.utf16.count) / \(TitleChange.limit)").font(.caption.monospacedDigit()).foregroundStyle(tooLong ? Color.esoRed : .esoMuted)
+                    }
+                    EsoTextField(label: "新しい名称", text: $title)
+                }
+                if creation.isPublic {
+                    Toggle(isOn: $publish) {
+                        Text("すぐに公開する")
+                        Text(creation.state == .changed
+                             ? "まだ公開していないリリースや変更も、一緒に公開されます。"
+                             : "オフにすると下書きに保存し、次に公開するときに変わります。")
+                            .font(.callout).foregroundStyle(Color.esoMuted)
+                    }
+                }
+            }
+            .disabled(working)
+            Text(creation.isPublic ? "ソースの .addon ファイルに書かれた名前は変わりません。"
+                                   : "このアドオンは非公開のままです。ソースの .addon ファイルに書かれた名前は変わりません。")
+                .font(.callout).foregroundStyle(Color.esoMuted).fixedSize(horizontal: false, vertical: true)
+            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.esoRed).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                if working {
+                    ProgressView()
+                    Text(publish && creation.isPublic ? "変更して、公開されるのを待っています…" : "変更しています…").font(.callout).foregroundStyle(Color.esoMuted)
+                }
+                Spacer()
+                Button("キャンセル", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(working)
+                Button(publish && creation.isPublic ? "変更して公開" : "変更") {
+                    working = true; error = nil
+                    Task {
+                        error = await model.rename(creation, to: trimmed, publish: publish && creation.isPublic)
+                        working = false
+                        if error == nil { dismiss() }
+                    }
+                }
+                .keyboardShortcut(.defaultAction).buttonStyle(.gold)
+                .disabled(working || trimmed.isEmpty || tooLong || trimmed == creation.title)
+            }
+        }
+        .interactiveDismissDisabled(working)
+    }
+}
+
 /// Shows whether an add-on is public, and takes it out of public view.
 struct VisibilityRow: View {
     @Environment(AppModel.self) private var model
@@ -280,6 +366,7 @@ struct CreationDetail: View {
             VStack(alignment: .leading, spacing: 24) {
             Banner(title: creation.title, subtitle: creation.summary) {}
             EsoSection("Bethesda.net") {
+                TitleRow(creation: creation)
                 LabeledContent("カテゴリー", value: creation.category.isEmpty ? "-" : creation.category)
                 VisibilityRow(creation: creation, offersPublish: true)
                 if let latest = model.releases[creation.id]?.latestPublished {

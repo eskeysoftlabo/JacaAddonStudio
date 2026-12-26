@@ -8,7 +8,8 @@ from urllib.parse import parse_qs, urlparse
 
 PLATFORMS = ["WINDOWS", "PLAYSTATION5", "XBOXSERIESX"]
 contents, uploads, log = {}, {}, []
-settings = {"fail_check": False, "ttl": 7200, "fail_put": 0, "unpublished_status": "STATUS_BINARY_PASSED"}
+settings = {"fail_check": False, "ttl": 7200, "fail_put": 0, "unpublished_status": "STATUS_BINARY_PASSED",
+            "publish_delay": 0}                          # list requests until a publish shows
 
 
 def add_content(title, category, overview="", description="", published=()):
@@ -78,13 +79,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, self.view(contents[cid]))
         if parts == ["content", "me"]:
             draft = q["draft"] == "true"
-            items = [self.view(c) for c in contents.values() if (c["status"] != "STATUS_SUCCESS" or not c["live"] if draft else c["live"])]
+            if not draft:
+                for c in contents.values():
+                    if c.get("publishing") is not None:
+                        c["publishing"] -= 1
+                        if c["publishing"] < 0: self.make_public(c)
+            items = [self.view(c, draft) for c in contents.values() if (c["status"] != "STATUS_SUCCESS" or not c["live"] if draft else c["live"])]
             start = (int(q["page"]) - 1) * int(q["size"])
             return self.reply(200, {"data": items[start:start + int(q["size"])], "total": len(items), "page": int(q["page"])})
         if parts[0] == "content":
             c = contents.get(parts[1])
             if not c: return self.reply(404, None, 100001, "not found")
             rest = parts[2:]
+            if rest == [] and m == "PUT":
+                if body.get("hardware_platforms") != PLATFORMS or not 0 < len(body.get("title", "")) <= 255:
+                    return self.reply(400, None, 2, "bad content")
+                if "badword" in body["title"]: return self.reply(400, None, 100901, "title")
+                if c["live"]:                           # a public add-on changes when it is published
+                    c["draft_title"] = body["title"]
+                    if c["status"] == "STATUS_SUCCESS": c["status"] = "STATUS_BINARY_PASSED"
+                else: c["title"] = body["title"]
+                return self.reply(200, self.view(c, True))
             if rest == ["minimal"]:
                 if c["status"] == "STATUS_CLIENT_UPLOADS_COMPLETE":
                     c["polls"] += 1
@@ -96,12 +111,13 @@ class Handler(BaseHTTPRequestHandler):
             if rest == ["publish"] and m == "PUT":
                 if c["status"] != "STATUS_BINARY_PASSED" and (c["live"] or c["status"] != "STATUS_SUCCESS"):
                     return self.reply(400, None, 3, "cannot publish")
-                c["status"], c["live"] = "STATUS_SUCCESS", True
-                for n in c["notes"]: n["published"] = True
+                c["status"], c["publishing"] = "STATUS_META_PENDING", settings["publish_delay"]
+                if not c["publishing"]: self.make_public(c)
                 return self.reply(200, self.view(c))
             if rest == ["publish"] and m == "DELETE":   # which status the real server leaves is not documented
                 if not c["live"]: return self.reply(400, None, 3, "not published")
                 c["status"], c["live"] = settings["unpublished_status"], False
+                c["title"], c["publishing"] = c.pop("draft_title", c["title"]), None
                 return self.reply(200, self.view(c))
             if rest == ["upload"]:
                 return self.reply(200, {"data": [{"upload_id": u["id"]} for u in uploads.values() if u["content_id"] == parts[1] and u["state"] == "ACTIVE"]})
@@ -140,8 +156,15 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(400, None, 9, "unknown request")
 
     @staticmethod
-    def view(c):                                    # titles come back escaped, like from the real server
-        return {k: v for k, v in c.items() if k not in ("notes", "live", "polls")} | {"title": html.escape(c["title"]).replace("&#x27;", "&#39;")}
+    def make_public(c):
+        c["status"], c["live"], c["publishing"] = "STATUS_SUCCESS", True, None
+        c["title"] = c.pop("draft_title", c["title"])
+        for n in c["notes"]: n["published"] = True
+
+    @staticmethod
+    def view(c, draft=False):                       # titles come back escaped, like from the real server
+        title = c.get("draft_title", c["title"]) if draft else c["title"]
+        return {k: v for k, v in c.items() if k not in ("notes", "live", "polls", "publishing", "draft_title")} | {"title": html.escape(title).replace("&#x27;", "&#39;")}
 
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
 

@@ -88,6 +88,7 @@ final class AppModel {
     private let client: BnetClient
     private let file: URL
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var renameNotice: String?
     private var saveTask: Task<Void, Never>?
 
     init() {
@@ -451,6 +452,32 @@ final class AppModel {
             alert = .init(title: "反映を確認できていません",
                           message: "Bethesda.net は取り消しを受け付けましたが、一覧ではまだ非公開になっていません。少し待ってから「アドオン一覧を更新」で確かめてください。")
         }
+    }
+
+    /// Returns what went wrong, to be shown where the title was typed.
+    func rename(_ creation: Creation, to title: String, publish: Bool) async -> String? {
+        guard switching.insert(creation.id).inserted else { return "ほかの操作が終わるまで待ってください" }
+        defer { switching.remove(creation.id) }
+        let outcome: TitleChange.Outcome
+        do {
+            outcome = try await TitleChange(client: client).run(creation, title: title, publish: publish)
+        } catch {
+            if error as? BnetError == .sessionExpired { account = nil }
+            return error.localizedDescription
+        }
+        while loading { try? await Task.sleep(for: .milliseconds(100)) }        // that list may predate the change
+        await loadCreations()
+        if case .waiting(let reason) = outcome {
+            renameNotice = "新しい名称は保存しましたが、公開側にはまだ反映されていません（\(reason)）。少し待ってから「アドオン一覧を更新」で確かめてください。「公開する…」が出ていれば、押すと公開されます。"
+        }
+        return nil
+    }
+
+    /// Hands over the note a rename left behind, once its sheet is gone: an alert cannot open under a sheet.
+    func showRenameNotice() {
+        guard let text = renameNotice else { return }
+        renameNotice = nil
+        alert = .init(title: "名称はまだ公開されていません", message: text)
     }
 
     // MARK: Upload

@@ -135,7 +135,10 @@ struct AddonDetail: View {
             if let known = addon.contentID.flatMap({ model.releases[$0] }), let latest = known.latestPublished {
                 LabeledContent(model.creation(for: addon)?.isPublic == false ? "以前公開したバージョン" : "公開中の最新バージョン", value: latest.version)
             }
-            if let c = model.creation(for: addon) { VisibilityRow(creation: c) }
+            if let c = model.creation(for: addon) {
+                TitleRow(creation: c)
+                VisibilityRow(creation: c)
+            }
             Toggle(isOn: binding(\.publish)) {
                 Text("検査に合格したら自動で公開する")
                 Text("オフにすると下書きのまま残り、あとから「公開する」ボタンで公開できます。").font(.callout).foregroundStyle(Color.esoMuted)
